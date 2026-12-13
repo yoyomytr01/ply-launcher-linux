@@ -1,6 +1,9 @@
-# Ply Launcher
+# Ply Launcher (Linux)
 
 `acted-tumor.tun.ply.gg` sunucusu için Tauri + Rust + TypeScript ile yazılmış özel Minecraft launcher'ı.
+
+> **Linux sürümü.** Windows sürümü ayrı repodadır:
+> [ply-launcher](https://github.com/yoyomytr01/ply-launcher)
 
 ## Özellikler
 
@@ -9,16 +12,10 @@
 - Gerekli **Java 21**'i bulma, yoksa Temurin JRE 21'i otomatik indirme
 - **Create: Fly High 4.0.0** mod paketi kurulumla birlikte gelir; Modrinth `.mrpack` ve eski JSON manifest desteği
 - **Haber/duyuru** akışı (uzaktan JSON, hata durumunda yerel duyurular)
-- **Otomatik güncelleme** kontrolü; Windows'ta NSIS, Linux'ta AppImage güncellemesi
+- **Otomatik güncelleme** kontrolü; Linux'ta AppImage güncellemesi
 - Sunucu durumu, oyun konsolu, RAM/Java/oyun klasörü ayarları
 
 ## Gereksinimler
-
-**Windows 10/11**
-- WebView2 kurulu olmalı (Windows 11'de hazır gelir)
-- Node.js 20+ ve npm
-- Rust (stable, MSVC toolchain)
-- Visual Studio Build Tools (C++ iş yükü)
 
 **Arch Linux**
 - `webkit2gtk-4.1`, `gtk3`, `libappindicator-gtk3`, `librsvg`, `xdg-utils`
@@ -27,29 +24,18 @@
 
 ## Geliştirme
 
-```powershell
-npm.cmd install
-npm.cmd run tauri dev
+```bash
+npm install
+npm run tauri dev
 ```
-
-> PowerShell betik politikası `npm.ps1`'i engelliyorsa `npm.cmd` kullanın.
 
 Sadece arayüzü denemek için:
 
-```powershell
-npm.cmd run dev
+```bash
+npm run dev
 ```
 
 ## Derleme
-
-```powershell
-npm.cmd run tauri build
-```
-
-Çıktılar:
-
-- Uygulama: `src-tauri/target/release/ply-launcher.exe`
-- Kurulum: `src-tauri/target/release/bundle/nsis/Ply Launcher_0.1.0_x64-setup.exe`
 
 ### Arch Linux üzerinde derleme
 
@@ -207,7 +193,7 @@ Düz dizi, `{"items": [...]}`, `{"news": [...]}` ve `{"announcements": [...]}` b
 }
 ```
 
-Sürüm numarası `0.1.0` biçiminde karşılaştırılır. Güncelleme varsa kenar çubuğunda **Güncelle** düğmesi görünür; Windows'ta indirilen NSIS kurulumu `/S` ile sessiz çalıştırılır ve launcher kapanır.
+Sürüm numarası `0.1.0` biçiminde karşılaştırılır. Güncelleme varsa kenar çubuğunda **Güncelle** düğmesi görünür.
 
 Linux'ta otomatik güncelleme yalnızca **AppImage** sürümünde desteklenir; indirilen
 yeni AppImage çalışan dosyanın üzerine yazılır ve launcher yeniden başlatılır.
