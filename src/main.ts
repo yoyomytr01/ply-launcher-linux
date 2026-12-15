@@ -1012,7 +1012,7 @@ async function boot(): Promise<void> {
       const version = await api<string>("get_launcher_version");
       versionEl.textContent = `v${version}`;
     } catch {
-      versionEl.textContent = "v0.1.0";
+      versionEl.textContent = "v0.1.1";
     }
   }
 
