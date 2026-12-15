@@ -150,6 +150,10 @@ struct Artifact {
     path: Option<String>,
     #[serde(default)]
     url: Option<String>,
+    #[serde(default)]
+    sha1: String,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Clone, Deserialize, Default)]
@@ -294,6 +298,8 @@ fn maven_path(name: &str, classifier: Option<&str>) -> Option<String> {
 struct ArtifactInfo {
     rel: String,
     url: String,
+    sha1: String,
+    size: u64,
 }
 
 fn resolve_artifact(lib: &Library, classifier: Option<&str>) -> Option<ArtifactInfo> {
@@ -314,7 +320,12 @@ fn resolve_artifact(lib: &Library, classifier: Option<&str>) -> Option<ArtifactI
                     format!("{}/{}", base.trim_end_matches('/'), rel)
                 }
             };
-            return Some(ArtifactInfo { rel, url });
+            return Some(ArtifactInfo {
+                rel,
+                url,
+                sha1: artifact.sha1.clone(),
+                size: artifact.size,
+            });
         }
     }
 
@@ -324,10 +335,106 @@ fn resolve_artifact(lib: &Library, classifier: Option<&str>) -> Option<ArtifactI
             return Some(ArtifactInfo {
                 url: format!("{}/{}", base.trim_end_matches('/'), rel),
                 rel,
+                sha1: String::new(),
+                size: 0,
             });
         }
     }
     None
+}
+
+/// İndirilen bir dosyanın sağlam olup olmadığını doğrular.
+/// Boyut biliniyorsa birebir boyut, sha1 biliniyorsa hash kontrol edilir;
+/// ikisi de yoksa en azından var ve boş olmayan bir dosya aranır.
+/// Böylece yarım kalmış (kesilmiş) indirmeler "var" sayılıp oyunu
+/// bozuk jarlarla açmaya çalışmak yerine yeniden indirilir.
+async fn artifact_file_valid(path: &Path, sha1: &str, size: u64) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() == 0 {
+        return false;
+    }
+    if size > 0 && meta.len() != size {
+        return false;
+    }
+    if !sha1.is_empty() {
+        return match util::sha1_file(path).await {
+            Ok(actual) => actual.eq_ignore_ascii_case(sha1),
+            Err(_) => false,
+        };
+    }
+    true
+}
+
+/// Kurulum sırasında üretilen jar'ların (NeoForge client/universal ve
+/// yamalı Minecraft "slim" jar'ı) sağlam görünüp görünmediğini kontrol eder.
+/// Bu dosyalar sürüm JSON'undaki indirilecekler listesinde olmadığı için
+/// kütüphane indirme adımıyla onarılamazlar; sadece yükleyici kurulumunu
+/// yeniden çalıştırmak düzeltir. Kesilmiş bir jar, zip merkezi dizini
+/// okunamadığı için geçersiz sayılır.
+fn produced_jar_looks_valid(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() < 1_000_000 {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(archive) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    archive.len() > 10
+}
+
+/// NeoForge kurulumunun eksiksiz tamamlanıp tamamlanmadığını doğrular.
+/// Yükleyici JSON'u kurulumun başında yazabildiği için yalnızca JSON'un
+/// varlığı yeterli değildir; üretilen çekirdek jar'lar da eksiksiz olmalıdır.
+fn loader_install_complete(game_dir: &Path, config: &LauncherConfig, version_id: &str) -> bool {
+    let json_path = game_dir
+        .join("versions")
+        .join(version_id)
+        .join(format!("{version_id}.json"));
+    if read_json::<VersionJson>(&json_path).is_err() {
+        return false;
+    }
+
+    // Forge için üretilen jar denetimi NeoForge'a özgü yollara dayanır;
+    // eski davranış korunur (yalnızca JSON denetimi).
+    if config.loader != "neoforge" {
+        return true;
+    }
+
+    let loader_version = config.loader_version.trim();
+    let neoforge_dir = game_dir
+        .join("libraries")
+        .join("net/neoforged/neoforge")
+        .join(loader_version);
+    let client_jar = neoforge_dir.join(format!("neoforge-{loader_version}-client.jar"));
+    let universal_jar = neoforge_dir.join(format!("neoforge-{loader_version}-universal.jar"));
+    if !produced_jar_looks_valid(&client_jar) || !produced_jar_looks_valid(&universal_jar) {
+        return false;
+    }
+
+    // Yamalı Minecraft istemcisi: libraries/net/minecraft/client/<sürüm>-<zaman>/*-slim.jar
+    let mc_client_root = game_dir.join("libraries/net/minecraft/client");
+    let Ok(entries) = std::fs::read_dir(&mc_client_root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Ok(inner) = std::fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for file in inner.flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            if name.ends_with("-slim.jar") && produced_jar_looks_valid(&file.path()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_native_only(lib: &Library) -> bool {
@@ -446,11 +553,25 @@ async fn ensure_vanilla(
 
     let version_json = version_json.unwrap();
     let jar_path = version_dir.join(format!("{version}.jar"));
-    if !jar_path.exists() {
-        let url = version_json
-            .downloads
-            .as_ref()
-            .and_then(|downloads| downloads.client.as_ref())
+    let client_artifact = version_json
+        .downloads
+        .as_ref()
+        .and_then(|downloads| downloads.client.clone());
+    let (expected_sha1, expected_size) = match &client_artifact {
+        Some(artifact) => (artifact.sha1.clone(), artifact.size),
+        None => (String::new(), 0),
+    };
+    // Yarım kalmış indirme (örn. 0 byte) "var" sayılıp kullanılmasın diye
+    // boyut/hash doğrulanır; bozuksa silinip yeniden indirilir.
+    if !artifact_file_valid(&jar_path, &expected_sha1, expected_size).await {
+        if jar_path.exists() {
+            let _ = std::fs::remove_file(&jar_path);
+            util::emit_log(
+                app,
+                format!("[minecraft] Bozuk/eksik istemci jar'ı yeniden indiriliyor: {version}.jar"),
+            );
+        }
+        let url = client_artifact
             .and_then(|artifact| artifact.url.clone())
             .ok_or("Minecraft istemci indirme adresi bulunamadı.".to_string())?;
         util::download(
@@ -491,14 +612,38 @@ async fn ensure_loader(
     java: &Path,
 ) -> Result<String, String> {
     if let Some(version) = find_loader_version(game_dir, config) {
-        return Ok(version);
+        if loader_install_complete(game_dir, config, &version) {
+            return Ok(version);
+        }
+        // Kurulum yarım kalmış: sürüm JSON'u var ama yükleyicinin ürettiği
+        // çekirdek jar'lar (neoforge client/universal, yamalı minecraft slim)
+        // eksik/bozuk. Bu durumda oyun "... [MISSING]" hatasıyla çıkış kodu 1
+        // vererek kapanır. Yarım kurulum izlerini temizleyip aşağıda
+        // yükleyici yeniden çalıştırılır; mods/config/saves korunur.
+        util::emit_log(
+            app,
+            "[loader] Kurulu sürüm eksik/yarım görünüyor; yükleyici yeniden çalıştırılacak...".to_string(),
+        );
+        let _ = std::fs::remove_dir_all(game_dir.join("versions").join(&version));
+        if config.loader == "neoforge" {
+            let loader_version = config.loader_version.trim().to_string();
+            let _ = std::fs::remove_dir_all(
+                game_dir
+                    .join("libraries/net/neoforged/neoforge")
+                    .join(&loader_version),
+            );
+            let _ = std::fs::remove_dir_all(game_dir.join("libraries/net/minecraft/client"));
+        }
     }
 
     let url = loader_installer_url(config)?;
     let runtime_dir = util::runtime_dir();
     util::ensure_dir(&runtime_dir)?;
     let installer = runtime_dir.join(format!("installer-{}.jar", config.loader_version.trim()));
-    if !installer.exists() {
+    let installer_valid = std::fs::metadata(&installer)
+        .map(|meta| meta.len() >= 1_000_000)
+        .unwrap_or(false);
+    if !installer_valid {
         util::download(
             client,
             &url,
@@ -557,10 +702,21 @@ async fn ensure_loader(
     }
 
     util::emit_log(app, format!("[loader] {} kurulumu tamamlandı.", config.loader));
-    find_loader_version(game_dir, config).ok_or_else(|| {
+    let installed = find_loader_version(game_dir, config).ok_or_else(|| {
         "Kurulum tamamlandı ancak yükleyici sürümü bulunamadı. Ayarlardaki sürüm numarasını kontrol et."
             .to_string()
-    })
+    })?;
+    if !loader_install_complete(game_dir, config, &installed) {
+        // Yükleyici başarıyla çalıştığını bildirmesine rağmen üretilen
+        // çekirdek jar'lar eksikse yarım kurulumu temizle; sonraki
+        // denemede baştan kurulum yapılır.
+        let _ = std::fs::remove_dir_all(game_dir.join("versions").join(&installed));
+        return Err(
+            "Mod yükleyici kurulumu yarım tamamlandı (çekirdek dosyalar eksik). Lütfen tekrar Oyna'ya bas; kurulum baştan yapılacak."
+                .to_string(),
+        );
+    }
+    Ok(installed)
 }
 
 fn resolve_version(game_dir: &Path, id: &str, depth: u32) -> Result<ResolvedVersion, String> {
@@ -662,6 +818,8 @@ async fn ensure_libraries(
     let libraries_dir = game_dir.join("libraries");
     let features = HashMap::new();
     let mut missing: Vec<(PathBuf, String, String)> = Vec::new();
+    // Var olup boyutu/hash'i tutmadığı için silinip yeniden indirilecek dosyalar.
+    let mut repaired: usize = 0;
     let mut seen: HashSet<String> = HashSet::new();
     let mut native_seen: HashSet<String> = HashSet::new();
     let mut native_jars: Vec<PathBuf> = Vec::new();
@@ -692,10 +850,14 @@ async fn ensure_libraries(
             let dest = libraries_dir.join(&artifact.rel);
             let native_key = dest.to_string_lossy().to_string();
             if native_seen.insert(native_key.clone()) {
-                if !dest.exists() {
+                if !artifact_file_valid(&dest, &artifact.sha1, artifact.size).await {
+                    if dest.exists() {
+                        let _ = std::fs::remove_file(&dest);
+                        repaired += 1;
+                    }
                     missing.push((
                         dest.clone(),
-                        artifact.url,
+                        artifact.url.clone(),
                         format!("{} (native)", lib.name),
                     ));
                 }
@@ -707,8 +869,14 @@ async fn ensure_libraries(
             if let Some(artifact) = resolve_artifact(lib, None) {
                 let dest = libraries_dir.join(&artifact.rel);
                 let key = dest.to_string_lossy().to_string();
-                if seen.insert(key) && !dest.exists() {
-                    missing.push((dest, artifact.url, lib.name.clone()));
+                if seen.insert(key)
+                    && !artifact_file_valid(&dest, &artifact.sha1, artifact.size).await
+                {
+                    if dest.exists() {
+                        let _ = std::fs::remove_file(&dest);
+                        repaired += 1;
+                    }
+                    missing.push((dest, artifact.url.clone(), lib.name.clone()));
                 }
             }
         }
@@ -717,6 +885,12 @@ async fn ensure_libraries(
     let total = missing.len();
     if total > 0 {
         util::emit_log(app, format!("[libs] {total} kütüphane indirilecek."));
+    }
+    if repaired > 0 {
+        util::emit_log(
+            app,
+            format!("[libs] {repaired} bozuk/eksik kütüphane onarılıyor (yeniden indiriliyor)."),
+        );
     }
     for (index, (dest, url, label)) in missing.into_iter().enumerate() {
         let short = label.split(':').take(2).collect::<Vec<_>>().join(":");
