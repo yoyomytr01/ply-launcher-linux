@@ -6,6 +6,11 @@ import "./styles.css";
 /* Types                                                              */
 /* ------------------------------------------------------------------ */
 
+interface ServerEntry {
+  name: string;
+  address: string;
+}
+
 interface LauncherConfig {
   launcher_name: string;
   server_address: string;
@@ -19,6 +24,65 @@ interface LauncherConfig {
   ram_mb: number;
   java_path: string;
   game_dir: string;
+  language: string;
+  theme: string;
+  update_channel: string;
+  discord_rpc: boolean;
+  discord_client_id: string;
+  minimize_to_tray: boolean;
+  skin_model: string;
+  servers: ServerEntry[];
+}
+
+interface SearchHit {
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  icon_url?: string | null;
+  downloads: number;
+  project_type: string;
+}
+
+interface InstalledMod {
+  file_name: string;
+  name: string;
+  enabled: boolean;
+  size: number;
+}
+
+interface ModpackSelection {
+  url: string;
+  file_name: string;
+  version_number: string;
+  sha1?: string | null;
+}
+
+interface ModUpdate {
+  file_name: string;
+  name: string;
+  new_file_name: string;
+  version_number: string;
+  url: string;
+  sha1?: string | null;
+}
+
+interface BackupInfo {
+  file_name: string;
+  size: number;
+  created_secs: number;
+}
+
+interface ScreenshotInfo {
+  name: string;
+  data_url: string;
+  modified_secs: number;
+}
+
+interface SkinInfo {
+  data_url: string;
+  model: string;
+  has_skin: boolean;
 }
 
 interface Account {
@@ -117,9 +181,17 @@ const DEMO_CONFIG: LauncherConfig = {
   ram_mb: 6144,
   java_path: "",
   game_dir: "",
+  language: "tr",
+  theme: "purple",
+  update_channel: "stable",
+  discord_rpc: true,
+  discord_client_id: "",
+  minimize_to_tray: false,
+  skin_model: "classic",
+  servers: [],
 };
 
-let config: LauncherConfig = { ...DEMO_CONFIG };
+let config: LauncherConfig = { ...DEMO_CONFIG, servers: [] };
 let account: Account | null = null;
 let serverStatus: ServerStatus | null = null;
 let newsFeed: NewsFeed | null = null;
@@ -132,6 +204,14 @@ let msPending = false;
 let consoleOpen = false;
 let deviceCodeUrl = "https://microsoft.com/link";
 let serverTimer: number | undefined;
+let modsTab: "installed" | "search" = "installed";
+let installedMods: InstalledMod[] = [];
+let modUpdates: ModUpdate[] = [];
+let searchHits: SearchHit[] = [];
+let backups: BackupInfo[] = [];
+let screenshots: ScreenshotInfo[] = [];
+let skinData: SkinInfo = { data_url: "", model: "classic", has_skin: false };
+let launcherVersion = "0.1.4";
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
   const node = document.querySelector<T>(sel);
@@ -200,6 +280,172 @@ function setAvatar(img: HTMLImageElement, uuid?: string): void {
 }
 
 /* ------------------------------------------------------------------ */
+/* Localization, theme & Discord presence                             */
+/* ------------------------------------------------------------------ */
+
+const originalTexts = new WeakMap<Text, string>();
+const SKIP_TRANSLATE =
+  "#console, #toast-container, #news-preview, #news-feed, #modpack-card, #mods-installed, #mods-search-results, #mods-updates, #servers-list, #gallery-grid, #backup-list, #notes-body, .mod-name, .mod-status, #device-code, #device-url, #account-name, #account-name-large, #hero-title, #hero-sub, #hero-eyebrow, #brand-name, #server-pill-text, #server-address, #server-motd, #server-version, #players-online, #players-max, #play-label, #launcher-version, #update-btn, #progress-label, #progress-pct, #status-badge, #lightbox-img, #skin-preview, #notes-version";
+
+const EN_DICT: Record<string, string> = {
+  "Ana Sayfa": "Home",
+  "Mod Paketi": "Modpack",
+  "Modlar": "Mods",
+  "Sunucular": "Servers",
+  "Galeri": "Gallery",
+  "Haberler": "News",
+  "Ayarlar": "Settings",
+  "Notlar": "Notes",
+  "Klasör": "Folder",
+  "Güncelleme mevcut": "Update available",
+  "Giriş yap": "Sign in",
+  "Sunucu durumu kontrol ediliyor": "Checking server status",
+  AYARLAR: "SETTINGS",
+  Durdur: "Stop",
+  "Sunucu Durumu": "Server Status",
+  "Kontrol ediliyor": "Checking",
+  "Çevrimiçi": "Online",
+  Kapasite: "Capacity",
+  Hesap: "Account",
+  "Değiştir": "Change",
+  "Giriş yapılmadı": "Not signed in",
+  "Offline veya Microsoft hesabı ile giriş yap": "Sign in with an offline or Microsoft account",
+  "Giriş Yap": "Sign In",
+  "Çıkış Yap": "Sign Out",
+  "Son Haberler": "Latest News",
+  "Tümünü gör": "View all",
+  Konsol: "Console",
+  Göster: "Show",
+  Gizle: "Hide",
+  "Sunucunun mod listesini senkronize et.": "Sync the server's mod list.",
+  Yenile: "Refresh",
+  "Eşitle": "Sync",
+  "Mod paketi bilgisi yükleniyor...": "Loading modpack info...",
+  "Modrinth'ten mod ara, kur ve yüklü modlarını yönet.": "Search, install and manage mods from Modrinth.",
+  "Güncellemeleri Kontrol Et": "Check for Updates",
+  "Yüklü Modlar": "Installed Mods",
+  Modrinth: "Modrinth",
+  Mod: "Mod",
+  Modpack: "Modpack",
+  Ara: "Search",
+  "Yüklü modlar yükleniyor...": "Loading installed mods...",
+  "Kayıtlı sunuculara tek tıkla katıl.": "Join saved servers with one click.",
+  "Ana Sunucu": "Main Server",
+  "Katıl": "Join",
+  "Sunucu Ekle": "Add Server",
+  Ad: "Name",
+  Adres: "Address",
+  Ekle: "Add",
+  "Kayıtlı Sunucular": "Saved Servers",
+  "Henüz kayıtlı sunucu yok.": "No saved servers yet.",
+  "Ekran Görüntüleri": "Screenshots",
+  "Oyun içi ekran görüntülerin.": "Your in-game screenshots.",
+  "Ekran görüntüleri yükleniyor...": "Loading screenshots...",
+  "Haberler & Duyurular": "News & Announcements",
+  "Sunucudan son gelişmeler.": "Latest updates from the server.",
+  "Launcher ve oyun yapılandırması.": "Launcher and game configuration.",
+  "Oyun Klasörü": "Game Folder",
+  Kaydet: "Save",
+  Genel: "General",
+  "Launcher adı": "Launcher name",
+  "Sunucu adresi": "Server address",
+  "Minecraft sürümü": "Minecraft version",
+  "Mod yükleyici": "Mod loader",
+  "Yükleyici sürümü": "Loader version",
+  "Gelişmiş": "Advanced",
+  "Java yolu": "Java path",
+  "(boş bırakılırsa otomatik)": "(automatic if empty)",
+  "Oyun klasörü": "Game folder",
+  "(boş bırakılırsa varsayılan)": "(default if empty)",
+  "Mod paketi kaynağı": "Modpack source",
+  "Haberler JSON URL": "News JSON URL",
+  "Görünüm & Güncelleme": "Appearance & Updates",
+  Dil: "Language",
+  Tema: "Theme",
+  "Güncelleme kanalı": "Update channel",
+  "Discord & Sistem": "Discord & System",
+  "Discord Rich Presence'i etkinleştir": "Enable Discord Rich Presence",
+  "Kapatınca sistem tepsisine küçült": "Minimize to system tray on close",
+  "Skin Yöneticisi": "Skin Manager",
+  "Skin dosyası (PNG)": "Skin file (PNG)",
+  Model: "Model",
+  "Skin'i Kaydet": "Save Skin",
+  "Kaldır": "Remove",
+  "Skin launcher profilinde saklanır ve önizlenir.": "Skin is saved and previewed in the launcher profile.",
+  Yedekleme: "Backup",
+  "Yedek Oluştur": "Create Backup",
+  "Dünyalar (saves), options.txt ve launcher ayarları yedeklenir.": "Worlds (saves), options.txt and launcher settings are backed up.",
+  "Yedekler yükleniyor...": "Loading backups...",
+  Offline: "Offline",
+  Microsoft: "Microsoft",
+  "Kullanıcı adı": "Username",
+  "Hesap Seç": "Choose Account",
+  "Microsoft ile Giriş Yap": "Sign in with Microsoft",
+  "Microsoft Girişi": "Microsoft Login",
+  "Tarayıcıda şu adresi aç ve aşağıdaki kodu gir:": "Open this address in your browser and enter the code below:",
+  "Tarayıcıda Aç": "Open in Browser",
+  "İptal": "Cancel",
+  "Giriş tamamlanınca bu pencere otomatik kapanır.": "This window closes automatically when sign-in completes.",
+  "Sürüm Notları": "Release Notes",
+  "Güncellemeyi Kur": "Install Update",
+  "Sunucuya girmek için bir kullanıcı adı yeterli. Premium olmayan hesaplar için uygundur.":
+    "A username is enough to join the server. Suitable for non-premium accounts.",
+  "Microsoft hesabınla giriş yap. Premium sunucularda ve skinlerin görünmesi için gerekir.":
+    "Sign in with your Microsoft account. Required for premium servers and skins.",
+  "Türkçe": "Turkish",
+  "Mor (Varsayılan)": "Purple (Default)",
+  "Okyanus": "Ocean",
+  "Açık": "Light",
+  "Kararlı": "Stable",
+};
+
+function translateTextNode(node: Text): void {
+  const parent = node.parentElement;
+  if (!parent || parent.closest(SKIP_TRANSLATE)) return;
+  let original = originalTexts.get(node);
+  if (original === undefined) {
+    original = node.nodeValue ?? "";
+    originalTexts.set(node, original);
+  }
+  const trimmed = original.trim();
+  if (document.documentElement.lang === "en" && EN_DICT[trimmed]) {
+    const lead = original.match(/^\s*/)?.[0] ?? "";
+    const trail = original.match(/\s*$/)?.[0] ?? "";
+    node.nodeValue = `${lead}${EN_DICT[trimmed]}${trail}`;
+  } else {
+    node.nodeValue = original;
+  }
+}
+
+function applyLanguage(): void {
+  document.documentElement.lang = config.language === "en" ? "en" : "tr";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  nodes.forEach(translateTextNode);
+}
+
+function applyAppearance(): void {
+  document.documentElement.dataset.theme = config.theme || "purple";
+}
+
+async function refreshDiscordPresence(playing = false): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    if (config.discord_rpc && config.discord_client_id.trim()) {
+      await api("discord_set_activity", {
+        details: config.launcher_name,
+        stateText: playing ? "Oyun oynuyor" : "Ana menüde",
+      });
+    } else {
+      await api("discord_clear");
+    }
+  } catch {
+    /* Discord açık değilse sessizce geç */
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Navigation                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -217,8 +463,15 @@ function switchView(name: string): void {
     navigated.add(name);
   }
   if (name === "modpack") void loadModpack();
+  if (name === "mods") void loadInstalledMods();
+  if (name === "servers") renderServers();
+  if (name === "gallery") void loadScreenshots();
   if (name === "news") void loadNews();
-  if (name === "settings") renderSettings();
+  if (name === "settings") {
+    renderSettings();
+    void loadBackups();
+    void loadSkin();
+  }
 }
 
 function wireNavigation(): void {
@@ -281,6 +534,10 @@ function renderSettings(): void {
     "modpack_url",
     "news_url",
     "microsoft_client_id",
+    "language",
+    "theme",
+    "update_channel",
+    "discord_client_id",
   ];
 
   for (const key of fields) {
@@ -293,6 +550,8 @@ function renderSettings(): void {
   const ram = $<HTMLInputElement>("#cfg-ram_mb");
   ram.value = String(config.ram_mb);
   $("#ram-value").textContent = String(config.ram_mb);
+  $<HTMLInputElement>("#cfg-discord_rpc").checked = config.discord_rpc;
+  $<HTMLInputElement>("#cfg-minimize_to_tray").checked = config.minimize_to_tray;
 
   const msNotice = $("#ms-not-configured");
   msNotice.classList.toggle("hidden", config.microsoft_client_id.trim().length > 0);
@@ -699,7 +958,7 @@ function setGameRunning(running: boolean): void {
   $("#play-label").textContent = running ? "ÇALIŞIYOR" : "OYNA";
 }
 
-async function launchGame(): Promise<void> {
+async function launchGame(server?: string): Promise<void> {
   if (!account) {
     openLogin();
     return;
@@ -713,7 +972,7 @@ async function launchGame(): Promise<void> {
   appendLog(`[launcher] ${account.username} için oyun hazırlanıyor...`);
   let started = false;
   try {
-    await api("launch_game");
+    await api("launch_game", { server: server ?? null });
     started = true;
     $("#play-label").textContent = "AÇILIYOR";
     appendLog("[launcher] Oyun süreci başlatıldı.");
@@ -811,6 +1070,570 @@ async function installUpdate(): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Mods (Modrinth & installed mod management)                         */
+/* ------------------------------------------------------------------ */
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  const kb = size / 1024;
+  if (kb < 1024) return `${kb.toFixed(0)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function setModsTab(tab: "installed" | "search"): void {
+  modsTab = tab;
+  document.querySelectorAll<HTMLElement>("[data-mods-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.modsTab === tab);
+  });
+  $("#mods-installed").classList.toggle("hidden", tab !== "installed");
+  $("#mods-updates").classList.toggle("hidden", tab !== "installed" || modUpdates.length === 0);
+  $("#mods-search-form").classList.toggle("hidden", tab !== "search");
+  $("#mods-search-results").classList.toggle("hidden", tab !== "search");
+  if (tab === "installed") {
+    void loadInstalledMods();
+  } else if (modrinthSearched) {
+    renderSearchResults();
+  } else {
+    const box = $("#mods-search-results");
+    box.innerHTML = '<div class="empty">Modrinth üzerinde aramak için bir mod veya mod paketi adı yaz.</div>';
+  }
+}
+
+let modrinthSearched = false;
+
+function renderInstalledMods(): void {
+  const box = $("#mods-installed");
+  if (installedMods.length === 0) {
+    box.innerHTML = '<div class="empty">Yüklü mod bulunamadı.</div>';
+    return;
+  }
+  box.innerHTML = installedMods
+    .map(
+      (mod, index) => `
+      <div class="mod-row${mod.enabled ? "" : " disabled"}">
+        <span class="mod-dot"></span>
+        <div class="mod-row-info">
+          <strong>${escapeHtml(mod.name)}</strong>
+          <span class="muted small">${escapeHtml(mod.file_name)} · ${formatBytes(mod.size)}</span>
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-ghost btn-sm" data-mod-toggle="${index}">${mod.enabled ? "Devre Dışı Bırak" : "Etkinleştir"}</button>
+          <button class="btn btn-ghost btn-sm danger-text" data-mod-delete="${index}">Sil</button>
+        </div>
+      </div>`,
+    )
+    .join("");
+
+  box.querySelectorAll<HTMLButtonElement>("[data-mod-toggle]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mod = installedMods[Number(btn.dataset.modToggle)];
+      if (!mod) return;
+      btn.disabled = true;
+      try {
+        await api("set_mod_enabled", { fileName: mod.file_name, enabled: !mod.enabled });
+        toast(`${mod.name} ${mod.enabled ? "devre dışı bırakıldı" : "etkinleştirildi"}.`);
+        await loadInstalledMods();
+      } catch (error) {
+        toast((error as Error).message, "error");
+        btn.disabled = false;
+      }
+    });
+  });
+
+  box.querySelectorAll<HTMLButtonElement>("[data-mod-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mod = installedMods[Number(btn.dataset.modDelete)];
+      if (!mod) return;
+      if (!window.confirm(`${mod.name} modu silinsin mi?`)) return;
+      btn.disabled = true;
+      try {
+        await api("delete_mod", { fileName: mod.file_name });
+        toast(`${mod.name} silindi.`);
+        await loadInstalledMods();
+      } catch (error) {
+        toast((error as Error).message, "error");
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+async function loadInstalledMods(): Promise<void> {
+  try {
+    installedMods = await api<InstalledMod[]>("list_installed_mods");
+  } catch (error) {
+    installedMods = [];
+    toast((error as Error).message, "error");
+  }
+  renderInstalledMods();
+}
+
+function renderModUpdates(): void {
+  const box = $("#mods-updates");
+  if (modUpdates.length === 0) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <strong class="updates-title">Kullanılabilir mod güncellemeleri (${modUpdates.length})</strong>
+    ${modUpdates
+      .map(
+        (update, index) => `
+        <div class="update-row">
+          <div class="mod-row-info">
+            <strong>${escapeHtml(update.name)}</strong>
+            <span class="muted small">${escapeHtml(update.file_name)} → ${escapeHtml(update.version_number)}</span>
+          </div>
+          <button class="btn btn-primary btn-sm" data-apply-update="${index}">Güncelle</button>
+        </div>`,
+      )
+      .join("")}`;
+  box.querySelectorAll<HTMLButtonElement>("[data-apply-update]").forEach((btn) => {
+    btn.addEventListener("click", () => void applyModUpdate(modUpdates[Number(btn.dataset.applyUpdate)], btn));
+  });
+}
+
+async function checkModUpdates(manual = true): Promise<void> {
+  const btn = $<HTMLButtonElement>("#mods-check-updates");
+  if (manual) {
+    btn.disabled = true;
+    btn.textContent = "Kontrol ediliyor...";
+  }
+  try {
+    modUpdates = await api<ModUpdate[]>("check_mod_updates");
+    renderModUpdates();
+    if (manual) {
+      toast(
+        modUpdates.length > 0 ? `${modUpdates.length} mod güncellemesi bulundu.` : "Tüm modlar güncel.",
+        "info",
+      );
+    }
+  } catch (error) {
+    if (manual) toast((error as Error).message, "error");
+  } finally {
+    if (manual) {
+      btn.disabled = false;
+      btn.textContent = "Güncellemeleri Kontrol Et";
+    }
+  }
+}
+
+async function applyModUpdate(update: ModUpdate | undefined, btn: HTMLButtonElement): Promise<void> {
+  if (!update) return;
+  btn.disabled = true;
+  btn.textContent = "Güncelleniyor...";
+  try {
+    await api("apply_mod_update", {
+      url: update.url,
+      fileName: update.new_file_name,
+      sha1: update.sha1 ?? null,
+      oldFileName: update.file_name,
+    });
+    toast(`${update.name} güncellendi.`);
+    modUpdates = modUpdates.filter((item) => item !== update);
+    renderModUpdates();
+    await loadInstalledMods();
+  } catch (error) {
+    toast((error as Error).message, "error");
+    btn.disabled = false;
+    btn.textContent = "Güncelle";
+  }
+}
+
+function renderSearchResults(): void {
+  const box = $("#mods-search-results");
+  if (!modrinthSearched) {
+    box.innerHTML = '<div class="empty">Modrinth üzerinde aramak için bir mod veya mod paketi adı yaz.</div>';
+    return;
+  }
+  if (searchHits.length === 0) {
+    box.innerHTML = '<div class="empty">Sonuç bulunamadı.</div>';
+    return;
+  }
+  box.innerHTML = searchHits
+    .map(
+      (hit, index) => `
+      <article class="modrinth-card">
+        <div class="modrinth-top">
+          <img src="${hit.icon_url ? escapeHtml(hit.icon_url) : "/logo.svg"}" alt="" onerror="this.onerror=null;this.src='/logo.svg'" />
+          <div class="modrinth-info">
+            <strong>${escapeHtml(hit.title)}</strong>
+            <span class="muted small">${hit.downloads.toLocaleString()} indirme · ${hit.project_type === "modpack" ? "Mod Paketi" : "Mod"}</span>
+          </div>
+        </div>
+        <p class="modrinth-desc">${escapeHtml(hit.description || "")}</p>
+        <button class="btn btn-primary btn-sm" data-hit="${index}">${hit.project_type === "modpack" ? "Paket Olarak Seç" : "Kur"}</button>
+      </article>`,
+    )
+    .join("");
+  box.querySelectorAll<HTMLButtonElement>("[data-hit]").forEach((btn) => {
+    btn.addEventListener("click", () => void installSearchHit(searchHits[Number(btn.dataset.hit)], btn));
+  });
+}
+
+async function searchModrinth(): Promise<void> {
+  const query = $<HTMLInputElement>("#mods-search-input").value.trim();
+  const kind = $<HTMLSelectElement>("#mods-search-kind").value;
+  const box = $("#mods-search-results");
+  box.classList.remove("hidden");
+  box.innerHTML = '<div class="empty">Aranıyor...</div>';
+  try {
+    searchHits = await api<SearchHit[]>("modrinth_search", { query, kind });
+    modrinthSearched = true;
+  } catch (error) {
+    searchHits = [];
+    modrinthSearched = true;
+    toast((error as Error).message, "error");
+  }
+  renderSearchResults();
+}
+
+async function installSearchHit(hit: SearchHit | undefined, btn: HTMLButtonElement): Promise<void> {
+  if (!hit) return;
+  const original = btn.textContent ?? "Kur";
+  btn.disabled = true;
+  btn.textContent = "İşleniyor...";
+  try {
+    if (hit.project_type === "modpack") {
+      const selection = await api<ModpackSelection>("modrinth_install_modpack", { projectId: hit.project_id });
+      config.modpack_url = selection.url;
+      await api("save_config", { config });
+      renderSettings();
+      modpackInfo = null;
+      navigated.delete("modpack");
+      toast(`Mod paketi seçildi: ${hit.title} (${selection.version_number})`, "info", 6000);
+      void loadModpack();
+      btn.disabled = false;
+      btn.textContent = original;
+    } else {
+      const installed = await api<InstalledMod>("modrinth_install_mod", { projectId: hit.project_id });
+      toast(`${hit.title} kuruldu (${installed.file_name}).`, "info", 5000);
+      await loadInstalledMods();
+      btn.disabled = false;
+      btn.textContent = "Kuruldu ✓";
+      window.setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = original;
+      }, 1800);
+    }
+  } catch (error) {
+    toast((error as Error).message, "error", 7000);
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Servers                                                            */
+/* ------------------------------------------------------------------ */
+
+function renderServers(): void {
+  $("#servers-main-address").textContent = config.server_address || "-";
+  const box = $("#servers-list");
+  if (config.servers.length === 0) {
+    box.innerHTML = '<div class="empty">Henüz kayıtlı sunucu yok.</div>';
+    return;
+  }
+  box.innerHTML = config.servers
+    .map(
+      (server, index) => `
+      <div class="server-row">
+        <div class="server-row-info">
+          <strong>${escapeHtml(server.name)}</strong>
+          <span class="muted small">${escapeHtml(server.address)}</span>
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-primary btn-sm" data-server-join="${index}">Katıl</button>
+          <button class="btn btn-ghost btn-sm danger-text" data-server-delete="${index}">Sil</button>
+        </div>
+      </div>`,
+    )
+    .join("");
+  box.querySelectorAll<HTMLButtonElement>("[data-server-join]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const server = config.servers[Number(btn.dataset.serverJoin)];
+      if (server) void launchGame(server.address);
+    });
+  });
+  box.querySelectorAll<HTMLButtonElement>("[data-server-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const index = Number(btn.dataset.serverDelete);
+      const server = config.servers[index];
+      if (!server) return;
+      if (!window.confirm(`${server.name} sunucusu listeden silinsin mi?`)) return;
+      try {
+        await saveServers(config.servers.filter((_, itemIndex) => itemIndex !== index));
+        toast("Sunucu kaldırıldı.");
+      } catch (error) {
+        toast((error as Error).message, "error");
+      }
+    });
+  });
+}
+
+async function saveServers(servers: ServerEntry[]): Promise<void> {
+  const next: LauncherConfig = { ...config, servers };
+  await api("save_config", { config: next });
+  config = next;
+  renderServers();
+}
+
+async function addServer(): Promise<void> {
+  const nameInput = $<HTMLInputElement>("#server-new-name");
+  const addressInput = $<HTMLInputElement>("#server-new-address");
+  const name = nameInput.value.trim();
+  const address = addressInput.value.trim();
+  if (!address || /\s/.test(address)) {
+    toast("Geçerli bir sunucu adresi gir.", "warn");
+    return;
+  }
+  try {
+    await saveServers([...config.servers, { name: name || address, address }]);
+    nameInput.value = "";
+    addressInput.value = "";
+    toast("Sunucu eklendi.");
+  } catch (error) {
+    toast((error as Error).message, "error");
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Gallery                                                            */
+/* ------------------------------------------------------------------ */
+
+async function loadScreenshots(): Promise<void> {
+  const grid = $("#gallery-grid");
+  grid.innerHTML = '<div class="empty">Ekran görüntüleri yükleniyor...</div>';
+  try {
+    screenshots = await api<ScreenshotInfo[]>("list_screenshots");
+  } catch (error) {
+    screenshots = [];
+    grid.innerHTML = `<div class="empty">${escapeHtml((error as Error).message)}</div>`;
+    return;
+  }
+  if (screenshots.length === 0) {
+    grid.innerHTML = '<div class="empty">Henüz ekran görüntüsü yok. Oyun içinde F2 ile ekran görüntüsü alabilirsin.</div>';
+    return;
+  }
+  grid.innerHTML = screenshots
+    .map(
+      (shot, index) => `
+      <button class="gallery-item" data-shot="${index}">
+        <img src="${shot.data_url}" alt="${escapeHtml(shot.name)}" loading="lazy" />
+        <span>${escapeHtml(shot.name)}</span>
+      </button>`,
+    )
+    .join("");
+  grid.querySelectorAll<HTMLButtonElement>("[data-shot]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const shot = screenshots[Number(btn.dataset.shot)];
+      if (!shot) return;
+      const img = $<HTMLImageElement>("#lightbox-img");
+      img.src = shot.data_url;
+      img.alt = shot.name;
+      $("#lightbox-modal").classList.remove("hidden");
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Backups                                                            */
+/* ------------------------------------------------------------------ */
+
+async function loadBackups(): Promise<void> {
+  const box = $("#backup-list");
+  try {
+    backups = await api<BackupInfo[]>("list_backups");
+  } catch (error) {
+    backups = [];
+    box.innerHTML = `<div class="empty">${escapeHtml((error as Error).message)}</div>`;
+    return;
+  }
+  if (backups.length === 0) {
+    box.innerHTML = '<div class="empty">Henüz yedek yok.</div>';
+    return;
+  }
+  box.innerHTML = backups
+    .map(
+      (backup, index) => `
+      <div class="backup-row">
+        <div class="backup-info">
+          <strong>${escapeHtml(backup.file_name)}</strong>
+          <span class="muted small">${formatBytes(backup.size)} · ${new Date(backup.created_secs * 1000).toLocaleString()}</span>
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-ghost btn-sm" data-backup-restore="${index}">Geri Yükle</button>
+          <button class="btn btn-ghost btn-sm danger-text" data-backup-delete="${index}">Sil</button>
+        </div>
+      </div>`,
+    )
+    .join("");
+  box.querySelectorAll<HTMLButtonElement>("[data-backup-restore]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const backup = backups[Number(btn.dataset.backupRestore)];
+      if (!backup) return;
+      if (
+        !window.confirm(
+          `${backup.file_name} geri yüklenecek. Mevcut dünyalar (saves) bu yedektekiyle değiştirilecek. Devam edilsin mi?`,
+        )
+      ) {
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await api("restore_backup", { fileName: backup.file_name });
+        config = await api<LauncherConfig>("get_config");
+        applyAppearance();
+        applyLanguage();
+        renderBrand();
+        renderSettings();
+        renderServers();
+        toast("Yedek geri yüklendi.", "info", 5000);
+        await loadBackups();
+      } catch (error) {
+        toast((error as Error).message, "error");
+        btn.disabled = false;
+      }
+    });
+  });
+  box.querySelectorAll<HTMLButtonElement>("[data-backup-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const backup = backups[Number(btn.dataset.backupDelete)];
+      if (!backup) return;
+      if (!window.confirm(`${backup.file_name} silinsin mi?`)) return;
+      btn.disabled = true;
+      try {
+        await api("delete_backup", { fileName: backup.file_name });
+        toast("Yedek silindi.");
+        await loadBackups();
+      } catch (error) {
+        toast((error as Error).message, "error");
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+async function createBackup(btn: HTMLButtonElement): Promise<void> {
+  btn.disabled = true;
+  btn.textContent = "Oluşturuluyor...";
+  try {
+    const backup = await api<BackupInfo>("create_backup");
+    toast(`Yedek oluşturuldu: ${backup.file_name}`, "info", 5000);
+    await loadBackups();
+  } catch (error) {
+    toast((error as Error).message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Yedek Oluştur";
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Skin                                                               */
+/* ------------------------------------------------------------------ */
+
+function renderSkin(): void {
+  const img = $<HTMLImageElement>("#skin-preview");
+  img.src = skinData.has_skin && skinData.data_url ? skinData.data_url : "/logo.svg";
+  const modelSel = $<HTMLSelectElement>("#skin-model");
+  modelSel.value = skinData.model || config.skin_model || "classic";
+}
+
+async function loadSkin(): Promise<void> {
+  if (isTauri()) {
+    try {
+      skinData = await api<SkinInfo>("get_skin");
+    } catch {
+      /* yoksay */
+    }
+  }
+  renderSkin();
+}
+
+async function saveSkin(btn: HTMLButtonElement): Promise<void> {
+  const fileInput = $<HTMLInputElement>("#skin-file");
+  const file = fileInput.files?.[0];
+  if (!file) {
+    toast("Önce bir PNG skin dosyası seç.", "warn");
+    return;
+  }
+  if (file.size > 4 * 1024 * 1024) {
+    toast("Skin dosyası çok büyük (en fazla 4 MB).", "warn");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("Skin dosyası okunamadı."));
+      reader.readAsDataURL(file);
+    });
+    const model = $<HTMLSelectElement>("#skin-model").value;
+    skinData = await api<SkinInfo>("save_skin", { dataBase64, model });
+    config.skin_model = skinData.model;
+    renderSkin();
+    fileInput.value = "";
+    toast("Skin kaydedildi.");
+  } catch (error) {
+    toast((error as Error).message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function clearSkin(btn: HTMLButtonElement): Promise<void> {
+  btn.disabled = true;
+  try {
+    skinData = await api<SkinInfo>("clear_skin");
+    renderSkin();
+    toast("Skin kaldırıldı.");
+  } catch (error) {
+    toast((error as Error).message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Release notes                                                      */
+/* ------------------------------------------------------------------ */
+
+function defaultNotesText(): string {
+  return `Ply Launcher v${launcherVersion}
+
+Bu sürümde eklenenler:
+• Modrinth entegrasyonu: mod ve mod paketi arama, tek tıkla kurulum
+• Mod yönetimi: modları aç/kapat, güncelleme kontrolü ve kaldırma
+• Sunucu listesi ve tek tıkla katılma
+• Skin yöneticisi
+• Discord Rich Presence
+• Dünya ve ayar yedekleme / geri yükleme
+• Ekran görüntüsü galerisi
+• Dil (TR/EN), tema ve güncelleme kanalı (kararlı/beta)
+• Sistem tepsisine küçültme
+• Sürüm notları ekranı
+
+Önceki sürüm (v0.1.3):
+• Hesap avatarı yedeği, Microsoft giriş iptal düzeltmesi
+• Bozuk asset index onarımı, config yedekleme
+• Mod paketi önbellek yenileme, güncelleme başlatma iyileştirmeleri`;
+}
+
+function openNotes(): void {
+  const hasUpdate = Boolean(updateInfo?.available);
+  $("#notes-version").textContent = hasUpdate
+    ? `Yeni sürüm mevcut: v${updateInfo?.version} (mevcut v${launcherVersion})`
+    : `Ply Launcher v${launcherVersion}`;
+  $("#notes-body").textContent = hasUpdate && updateInfo?.notes.trim() ? updateInfo.notes.trim() : defaultNotesText();
+  $("#notes-update-actions").classList.toggle("hidden", !hasUpdate);
+  $("#notes-modal").classList.remove("hidden");
+}
+
+/* ------------------------------------------------------------------ */
 /* Settings                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -831,6 +1654,14 @@ async function saveSettings(): Promise<void> {
     ram_mb: Number($<HTMLInputElement>("#cfg-ram_mb").value) || 6144,
     java_path: value("cfg-java_path").trim(),
     game_dir: value("cfg-game_dir").trim(),
+    language: value("cfg-language") || "tr",
+    theme: value("cfg-theme") || "purple",
+    update_channel: value("cfg-update_channel") || "stable",
+    discord_rpc: $<HTMLInputElement>("#cfg-discord_rpc").checked,
+    discord_client_id: value("cfg-discord_client_id").trim(),
+    minimize_to_tray: $<HTMLInputElement>("#cfg-minimize_to_tray").checked,
+    skin_model: config.skin_model || "classic",
+    servers: config.servers,
   };
 
   if (!next.loader_version) {
@@ -847,9 +1678,14 @@ async function saveSettings(): Promise<void> {
   try {
     await api("save_config", { config: next });
     config = next;
+    applyAppearance();
+    applyLanguage();
     renderBrand();
     renderSettings();
     renderAccount();
+    renderServers();
+    void refreshDiscordPresence(gameRunning);
+    void checkUpdate(false);
     showProgress("stage", 0, 0, "Ayarlar kaydedildi");
     window.setTimeout(hideProgress, 1200);
     toast("Ayarlar kaydedildi.");
@@ -916,12 +1752,14 @@ async function wireBackendEvents(): Promise<void> {
   await listen("game-started", () => {
     setGameRunning(true);
     hideProgress();
+    void refreshDiscordPresence(true);
     toast("Oyun başlatıldı. İyi oyunlar!");
   });
 
   await listen<{ code: number | null }>("game-exited", (event) => {
     setGameRunning(false);
     hideProgress();
+    void refreshDiscordPresence(false);
     const code = event.payload?.code;
     toast(code && code !== 0 ? `Oyun kapandı (çıkış kodu ${code}).` : "Oyun kapandı.", code && code !== 0 ? "warn" : "info");
     appendLog(`[launcher] Oyun kapandı${code !== null && code !== undefined ? ` (kod ${code})` : ""}.`);
@@ -1000,6 +1838,42 @@ function wireUi(): void {
   });
 
   $("#update-btn").addEventListener("click", () => void installUpdate());
+
+  document.querySelectorAll<HTMLElement>("[data-mods-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => setModsTab((btn.dataset.modsTab as "installed" | "search") ?? "installed"));
+  });
+  $("#mods-installed-refresh").addEventListener("click", () => void loadInstalledMods());
+  $("#mods-check-updates").addEventListener("click", () => void checkModUpdates(true));
+  $("#mods-search-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void searchModrinth();
+  });
+
+  $("#servers-join-main").addEventListener("click", () => void launchGame());
+  $("#server-add-btn").addEventListener("click", () => void addServer());
+
+  $("#gallery-refresh-btn").addEventListener("click", () => void loadScreenshots());
+
+  $("#backup-refresh").addEventListener("click", () => void loadBackups());
+  $("#backup-create").addEventListener("click", () => void createBackup($<HTMLButtonElement>("#backup-create")));
+
+  $("#skin-save").addEventListener("click", () => void saveSkin($<HTMLButtonElement>("#skin-save")));
+  $("#skin-clear").addEventListener("click", () => void clearSkin($<HTMLButtonElement>("#skin-clear")));
+
+  $("#notes-btn").addEventListener("click", openNotes);
+  $("#notes-install-btn").addEventListener("click", () => {
+    $("#notes-modal").classList.add("hidden");
+    void installUpdate();
+  });
+
+  $<HTMLSelectElement>("#cfg-language").addEventListener("change", (event) => {
+    config.language = (event.target as HTMLSelectElement).value;
+    applyLanguage();
+  });
+  $<HTMLSelectElement>("#cfg-theme").addEventListener("change", (event) => {
+    config.theme = (event.target as HTMLSelectElement).value;
+    applyAppearance();
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1016,24 +1890,29 @@ async function boot(): Promise<void> {
     toast((error as Error).message, "error");
   }
 
+  applyAppearance();
+  applyLanguage();
+  renderServers();
   setGameRunning(false);
 
   const versionEl = $("#launcher-version");
   if (isTauri()) {
     try {
-      const version = await api<string>("get_launcher_version");
-      versionEl.textContent = `v${version}`;
+      launcherVersion = await api<string>("get_launcher_version");
+      versionEl.textContent = `v${launcherVersion}`;
     } catch {
-      versionEl.textContent = "v0.1.3";
+      versionEl.textContent = `v${launcherVersion}`;
     }
   }
 
+  void loadSkin();
   await refreshAccount();
   void loadServerStatus();
   serverTimer = window.setInterval(() => void loadServerStatus(), 60_000);
   void loadNews();
   if (config.modpack_url) void loadModpack();
   void checkUpdate(false);
+  void refreshDiscordPresence(false);
   appendLog(`[launcher] ${config.launcher_name} başlatıldı.`);
 }
 

@@ -1180,6 +1180,7 @@ fn build_launch_arguments(
     account: &Account,
     config: &LauncherConfig,
     logging_path: Option<&Path>,
+    server_override: Option<&str>,
 ) -> Result<(Vec<String>, PathBuf), String> {
     let classpath = build_classpath(game_dir, version)?;
     let natives_dir = game_dir.join("natives").join(&version.id);
@@ -1281,7 +1282,10 @@ fn build_launch_arguments(
         }
     }
 
-    let server = config.server_address.trim();
+    let server = server_override
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| config.server_address.trim());
     if !server.is_empty() {
         args.push("--quickPlayMultiplayer".to_string());
         args.push(server.to_string());
@@ -1301,6 +1305,7 @@ pub async fn launch(
     app: &AppHandle,
     client: &reqwest::Client,
     slot: &GameSlot,
+    server_override: Option<&str>,
 ) -> Result<(), String> {
     {
         let mut guard = slot
@@ -1366,6 +1371,7 @@ pub async fn launch(
         &account,
         &config,
         logging.as_deref(),
+        server_override,
     )?;
 
     util::emit_progress(app, "stage", 0, 0, "Oyun başlatılıyor...");

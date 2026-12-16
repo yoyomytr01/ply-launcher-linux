@@ -66,33 +66,42 @@ fn parse_news_item(value: &Value) -> Option<NewsItem> {
 fn local_news(config: &LauncherConfig) -> Vec<NewsItem> {
     vec![
         NewsItem {
-            title: "Ply Launcher'a hoş geldin!".to_string(),
+            title: "Ply Launcher v0.1.4 yayında".to_string(),
+            body: "Modrinth entegrasyonu ile mod ve mod paketi arayabilir, tek tıkla kurabilirsin. Modlar sekmesinden yüklü modlarını aç/kapat, güncelle veya kaldır. Ayrıca sunucu listesi, skin yöneticisi, Discord Rich Presence, yedekleme, ekran görüntüsü galerisi, TR/EN dil desteği, temalar, sistem tepsisi ve beta güncelleme kanalı eklendi."
+                .to_string(),
+            date: "2026-12-16".to_string(),
+            tag: "Güncelleme".to_string(),
+            url: None,
+            image: None,
+        },
+        NewsItem {
+            title: "Mod paketi eşitleme".to_string(),
             body: format!(
-                "{} sunucusuna katılmaya hazırsın. OYNA butonuna basarak başla.",
+                "Mod Paketi sekmesindeki Eşitle butonuyla sunucudaki modları otomatik indirebilirsin. Sunucu: {}",
                 config.server_address
             ),
-            date: "2026-12-11".to_string(),
+            date: "2026-12-16".to_string(),
+            tag: "Rehber".to_string(),
+            url: None,
+            image: None,
+        },
+        NewsItem {
+            title: "Beta güncelleme kanalı".to_string(),
+            body: "Ayarlar > Görünüm & Güncelleme bölümünden güncelleme kanalını Beta yaparak en yeni test sürümlerini alabilirsin. Kararlı kanalda kalarak yalnızca denenmiş sürümleri almayı seçebilirsin."
+                .to_string(),
+            date: "2026-12-16".to_string(),
             tag: "Launcher".to_string(),
             url: None,
             image: None,
         },
         NewsItem {
-            title: "Sunucu adresi".to_string(),
+            title: "Ply Launcher'a hoş geldin!".to_string(),
             body: format!(
-                "Sunucuya doğrudan bağlanmak için adres: {}",
+                "{} sunucusuna katılmaya hazırsın. OYNA butonuna basarak başla; dünyalarını Yedekleme kartından güvenceye alabilirsin.",
                 config.server_address
             ),
             date: "2026-12-11".to_string(),
             tag: "Sunucu".to_string(),
-            url: None,
-            image: None,
-        },
-        NewsItem {
-            title: "Mod paketi".to_string(),
-            body: "Mod Paketi sekmesindeki Eşitle butonuyla sunucudaki modları otomatik indirebilirsin."
-                .to_string(),
-            date: "2026-12-11".to_string(),
-            tag: "Rehber".to_string(),
             url: None,
             image: None,
         },

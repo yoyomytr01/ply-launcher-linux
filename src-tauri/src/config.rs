@@ -5,6 +5,22 @@ use crate::util;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ServerEntry {
+    pub name: String,
+    pub address: String,
+}
+
+impl Default for ServerEntry {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            address: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LauncherConfig {
     pub launcher_name: String,
     pub server_address: String,
@@ -18,6 +34,14 @@ pub struct LauncherConfig {
     pub ram_mb: u32,
     pub java_path: String,
     pub game_dir: String,
+    pub language: String,
+    pub theme: String,
+    pub update_channel: String,
+    pub discord_rpc: bool,
+    pub discord_client_id: String,
+    pub minimize_to_tray: bool,
+    pub skin_model: String,
+    pub servers: Vec<ServerEntry>,
 }
 
 impl Default for LauncherConfig {
@@ -35,6 +59,14 @@ impl Default for LauncherConfig {
             ram_mb: 6144,
             java_path: String::new(),
             game_dir: String::new(),
+            language: "tr".to_string(),
+            theme: "purple".to_string(),
+            update_channel: "stable".to_string(),
+            discord_rpc: true,
+            discord_client_id: String::new(),
+            minimize_to_tray: false,
+            skin_model: "classic".to_string(),
+            servers: Vec::new(),
         }
     }
 }

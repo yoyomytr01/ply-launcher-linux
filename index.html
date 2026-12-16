@@ -26,6 +26,18 @@
             <svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Zm0 2.2 6.8 3.4L12 11 5.2 7.6 12 4.2ZM5 9.3l6 3v7.3l-6-3V9.3Zm8 10.3v-7.3l6-3v7.3l-6 3Z"/></svg>
             <span>Mod Paketi</span>
           </button>
+          <button class="nav-item" data-view="mods">
+            <svg viewBox="0 0 24 24"><path d="M20.5 7.3 12 3 3.5 7.3 12 11.6l8.5-4.3ZM3 9v6.7L11 20v-6.7L3 9Zm9 4.3V20l8-4.3V9l-8 4.3Z"/></svg>
+            <span>Modlar</span>
+          </button>
+          <button class="nav-item" data-view="servers">
+            <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.9 6h-3a15.6 15.6 0 0 0-1.4-3.1A8 8 0 0 1 18.9 8ZM12 4c.8 1.1 1.4 2.4 1.8 4h-3.6c.4-1.6 1-2.9 1.8-4ZM4.3 14a7.9 7.9 0 0 1 0-4h3.4a16 16 0 0 0 0 4H4.3Zm.8 2h3a15.6 15.6 0 0 0 1.4 3.1A8 8 0 0 1 5.1 16Zm3-8h-3a8 8 0 0 1 4.4-3.1A15.6 15.6 0 0 0 8.1 8ZM12 20c-.8-1.1-1.4-2.4-1.8-4h3.6c-.4 1.6-1 2.9-1.8 4Zm2.2-6H9.8a13.9 13.9 0 0 1 0-4h4.4a13.9 13.9 0 0 1 0 4Zm.3 5.1A15.6 15.6 0 0 0 15.9 16h3a8 8 0 0 1-4.4 3.1Zm2.4-5.1a16 16 0 0 0 0-4h3.4a7.9 7.9 0 0 1 0 4h-3.4Z"/></svg>
+            <span>Sunucular</span>
+          </button>
+          <button class="nav-item" data-view="gallery">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v7.6l4-4 3.4 3.4 3.6-3.6 4 4V7H4Zm11 1.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z"/></svg>
+            <span>Galeri</span>
+          </button>
           <button class="nav-item" data-view="news">
             <svg viewBox="0 0 24 24"><path d="M4 4h13a2 2 0 0 1 2 2v12.5a1.5 1.5 0 0 0 3 0V8h-2V4h2a2 2 0 0 1 2 2v12.5a3.5 3.5 0 0 1-3.5 3.5H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4v4h8V8H6Zm0 6v2h10v-2H6Zm0 4v2h7v-2H6Z"/></svg>
             <span>Haberler</span>
@@ -39,8 +51,11 @@
         <div class="sidebar-footer">
           <button id="update-btn" class="update-btn hidden">Güncelleme mevcut</button>
           <div class="version-row">
-            <span id="launcher-version">v0.1.0</span>
-            <button id="open-folder-btn" class="mini-link" title="Oyun klasörünü aç">Klasör</button>
+            <span id="launcher-version">v0.1.4</span>
+            <span class="version-links">
+              <button id="notes-btn" class="mini-link" title="Sürüm notları">Notlar</button>
+              <button id="open-folder-btn" class="mini-link" title="Oyun klasörünü aç">Klasör</button>
+            </span>
           </div>
         </div>
       </aside>
@@ -172,6 +187,99 @@
             </div>
           </section>
 
+          <section id="view-mods" class="view">
+            <div class="page-head">
+              <div>
+                <h2>Modlar</h2>
+                <p class="muted">Modrinth'ten mod ara, kur ve yüklü modlarını yönet.</p>
+              </div>
+              <div class="page-actions">
+                <button id="mods-installed-refresh" class="btn btn-ghost">Yenile</button>
+                <button id="mods-check-updates" class="btn btn-ghost">Güncellemeleri Kontrol Et</button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="mods-toolbar">
+                <div class="segmented" id="mods-mode-tabs">
+                  <button class="seg-btn active" data-mods-tab="installed">Yüklü Modlar</button>
+                  <button class="seg-btn" data-mods-tab="search">Modrinth</button>
+                </div>
+                <form id="mods-search-form" class="mods-search hidden">
+                  <select id="mods-search-kind">
+                    <option value="mod">Mod</option>
+                    <option value="modpack">Mod Paketi</option>
+                  </select>
+                  <input id="mods-search-input" type="text" placeholder="Mod veya mod paketi ara..." />
+                  <button type="submit" class="btn btn-primary btn-sm">Ara</button>
+                </form>
+              </div>
+              <div id="mods-updates" class="updates-box hidden"></div>
+              <div id="mods-installed" class="mods-list">
+                <div class="empty">Yüklü modlar yükleniyor...</div>
+              </div>
+              <div id="mods-search-results" class="modrinth-grid hidden"></div>
+            </div>
+          </section>
+
+          <section id="view-servers" class="view">
+            <div class="page-head">
+              <div>
+                <h2>Sunucular</h2>
+                <p class="muted">Kayıtlı sunuculara tek tıkla katıl.</p>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <h3>Ana Sunucu</h3>
+                </div>
+                <p class="muted" id="servers-main-address">acted-tumor.tun.ply.gg</p>
+                <div class="row-actions">
+                  <button id="servers-join-main" class="btn btn-primary btn-sm">Katıl</button>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head">
+                  <h3>Sunucu Ekle</h3>
+                </div>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Ad</span>
+                    <input id="server-new-name" type="text" placeholder="Arkadaş sunucusu" />
+                  </label>
+                  <label class="field">
+                    <span>Adres</span>
+                    <input id="server-new-address" type="text" placeholder="play.sunucu.com" />
+                  </label>
+                </div>
+                <button id="server-add-btn" class="btn btn-primary btn-sm">Ekle</button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h3>Kayıtlı Sunucular</h3>
+              </div>
+              <div id="servers-list" class="servers-list">
+                <div class="empty">Henüz kayıtlı sunucu yok.</div>
+              </div>
+            </div>
+          </section>
+
+          <section id="view-gallery" class="view">
+            <div class="page-head">
+              <div>
+                <h2>Ekran Görüntüleri</h2>
+                <p class="muted">Oyun içi ekran görüntülerin.</p>
+              </div>
+              <button id="gallery-refresh-btn" class="btn btn-ghost">Yenile</button>
+            </div>
+            <div class="card">
+              <div id="gallery-grid" class="gallery-grid">
+                <div class="empty">Ekran görüntüleri yükleniyor...</div>
+              </div>
+            </div>
+          </section>
+
           <section id="view-news" class="view">
             <div class="page-head">
               <div>
@@ -254,6 +362,91 @@
                   <input id="cfg-microsoft_client_id" type="text" placeholder="00000000-0000-0000-0000-000000000000" />
                 </label>
               </div>
+
+              <div class="card">
+                <h3 class="card-title">Görünüm &amp; Güncelleme</h3>
+                <label class="field">
+                  <span>Dil</span>
+                  <select id="cfg-language">
+                    <option value="tr">Türkçe</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Tema</span>
+                  <select id="cfg-theme">
+                    <option value="purple">Mor (Varsayılan)</option>
+                    <option value="ocean">Okyanus</option>
+                    <option value="light">Açık</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Güncelleme kanalı</span>
+                  <select id="cfg-update_channel">
+                    <option value="stable">Kararlı</option>
+                    <option value="beta">Beta</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="card">
+                <h3 class="card-title">Discord &amp; Sistem</h3>
+                <label class="checkbox-field">
+                  <input id="cfg-discord_rpc" type="checkbox" />
+                  <span>Discord Rich Presence'i etkinleştir</span>
+                </label>
+                <label class="field">
+                  <span>Discord Client ID <em>(opsiyonel)</em></span>
+                  <input id="cfg-discord_client_id" type="text" placeholder="000000000000000000" />
+                </label>
+                <label class="checkbox-field">
+                  <input id="cfg-minimize_to_tray" type="checkbox" />
+                  <span>Kapatınca sistem tepsisine küçült</span>
+                </label>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3 class="card-title">Skin Yöneticisi</h3>
+                </div>
+                <div class="skin-row">
+                  <div class="skin-preview">
+                    <img id="skin-preview" src="/logo.svg" alt="" />
+                  </div>
+                  <div class="skin-controls">
+                    <label class="field">
+                      <span>Skin dosyası (PNG)</span>
+                      <input id="skin-file" type="file" accept="image/png" />
+                    </label>
+                    <label class="field">
+                      <span>Model</span>
+                      <select id="skin-model">
+                        <option value="classic">Classic</option>
+                        <option value="slim">Slim</option>
+                      </select>
+                    </label>
+                    <div class="row-actions">
+                      <button id="skin-save" class="btn btn-primary btn-sm">Skin'i Kaydet</button>
+                      <button id="skin-clear" class="btn btn-ghost btn-sm">Kaldır</button>
+                    </div>
+                    <p class="muted small">Skin launcher profilinde saklanır ve önizlenir.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3 class="card-title">Yedekleme</h3>
+                  <div class="row-actions">
+                    <button id="backup-refresh" class="btn btn-ghost btn-sm">Yenile</button>
+                    <button id="backup-create" class="btn btn-primary btn-sm">Yedek Oluştur</button>
+                  </div>
+                </div>
+                <p class="muted small">Dünyalar (saves), options.txt ve launcher ayarları yedeklenir.</p>
+                <div id="backup-list" class="backup-list">
+                  <div class="empty">Yedekler yükleniyor...</div>
+                </div>
+              </div>
             </div>
           </section>
         </div>
@@ -305,6 +498,29 @@
           <button id="device-cancel" class="link">İptal</button>
         </div>
         <p class="muted small center">Giriş tamamlanınca bu pencere otomatik kapanır.</p>
+      </div>
+    </div>
+
+    <!-- Sürüm notları modalı -->
+    <div id="notes-modal" class="modal-backdrop hidden">
+      <div class="modal">
+        <div class="modal-head">
+          <h3>Sürüm Notları</h3>
+          <button class="icon-btn" data-close="notes-modal">×</button>
+        </div>
+        <p class="muted" id="notes-version"></p>
+        <pre id="notes-body" class="notes-body"></pre>
+        <div id="notes-update-actions" class="hidden">
+          <button id="notes-install-btn" class="btn btn-primary w-full">Güncellemeyi Kur</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ekran görüntüsü lightbox -->
+    <div id="lightbox-modal" class="modal-backdrop hidden">
+      <div class="lightbox-inner">
+        <button class="icon-btn lightbox-close" data-close="lightbox-modal">×</button>
+        <img id="lightbox-img" alt="" />
       </div>
     </div>
 

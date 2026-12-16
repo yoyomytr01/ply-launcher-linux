@@ -88,11 +88,23 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     false
 }
 
-pub async fn check(client: &reqwest::Client) -> Result<UpdateInfo, String> {
+pub async fn check(client: &reqwest::Client, channel: &str) -> Result<UpdateInfo, String> {
     // Sürüm bilgisi doğrudan GitHub Releases API'sinden alınır.
-    let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
-    let release: GitHubRelease =
-        util::fetch_json(client, &api_url, "Güncelleme bilgisi").await?;
+    let beta = channel.trim().eq_ignore_ascii_case("beta");
+    let release = if beta {
+        // Beta kanalı: son 30 sürüm arasından en yüksek sürüm numaralı, kurulabilir dosyası olanı seç.
+        let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30");
+        let releases: Vec<GitHubRelease> =
+            util::fetch_json(client, &api_url, "Güncelleme bilgisi").await?;
+        releases
+            .into_iter()
+            .filter(|item| pick_asset(&item.assets).is_some() && !item.tag_name.trim().is_empty())
+            .max_by_key(|item| numeric_version(&item.tag_name))
+            .ok_or_else(|| "Yayınlanmış bir sürüm bulunamadı.".to_string())?
+    } else {
+        let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+        util::fetch_json(client, &api_url, "Güncelleme bilgisi").await?
+    };
 
     let version = release
         .tag_name
