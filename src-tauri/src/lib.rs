@@ -199,8 +199,7 @@ fn get_launcher_version() -> String {
 
 #[tauri::command]
 async fn check_update(http: State<'_, HttpState>) -> Result<updater::UpdateInfo, String> {
-    let config = config::load_config()?;
-    updater::check(&http.0, &config).await
+    updater::check(&http.0).await
 }
 
 #[tauri::command]

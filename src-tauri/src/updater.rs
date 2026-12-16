@@ -2,17 +2,50 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::AppHandle;
 
-use crate::config::LauncherConfig;
 use crate::util;
 
-#[derive(Deserialize, Default)]
-struct UpdateManifest {
+#[cfg(target_os = "linux")]
+const GITHUB_REPO: &str = "yoyomytr01/ply-launcher-linux";
+#[cfg(not(target_os = "linux"))]
+const GITHUB_REPO: &str = "yoyomytr01/ply-launcher";
+
+#[derive(Deserialize)]
+struct GitHubAsset {
     #[serde(default)]
-    version: String,
+    name: String,
     #[serde(default)]
-    notes: String,
-    #[serde(default, alias = "download_url")]
-    url: String,
+    browser_download_url: String,
+}
+
+#[derive(Deserialize)]
+struct GitHubRelease {
+    #[serde(default)]
+    tag_name: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    assets: Vec<GitHubAsset>,
+}
+
+fn pick_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
+    assets.iter().find(|asset| {
+        let name = asset.name.to_ascii_lowercase();
+        if name.is_empty() || asset.browser_download_url.is_empty() {
+            return false;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            name.ends_with("setup.exe")
+        }
+        #[cfg(target_os = "linux")]
+        {
+            name.ends_with(".appimage")
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            false
+        }
+    })
 }
 
 #[derive(Serialize)]
@@ -55,27 +88,29 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     false
 }
 
-pub async fn check(client: &reqwest::Client, config: &LauncherConfig) -> Result<UpdateInfo, String> {
-    let url = config.update_url.trim();
-    if url.is_empty() {
-        return Ok(UpdateInfo {
-            available: false,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            notes: String::new(),
-            url: String::new(),
-        });
-    }
+pub async fn check(client: &reqwest::Client) -> Result<UpdateInfo, String> {
+    // Sürüm bilgisi doğrudan GitHub Releases API'sinden alınır.
+    let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let release: GitHubRelease =
+        util::fetch_json(client, &api_url, "Güncelleme bilgisi").await?;
 
-    let manifest: UpdateManifest =
-        util::fetch_json(client, url, "Güncelleme bilgisi").await?;
-    let available = !manifest.version.trim().is_empty()
-        && is_newer(&manifest.version, env!("CARGO_PKG_VERSION"));
+    let version = release
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+    let asset = pick_asset(&release.assets);
+    let available = !version.is_empty()
+        && is_newer(&version, env!("CARGO_PKG_VERSION"))
+        && asset.is_some();
 
     Ok(UpdateInfo {
         available,
-        version: manifest.version,
-        notes: manifest.notes,
-        url: manifest.url,
+        version,
+        notes: release.body,
+        url: asset
+            .map(|item| item.browser_download_url.clone())
+            .unwrap_or_default(),
     })
 }
 
