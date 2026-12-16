@@ -211,7 +211,7 @@ let searchHits: SearchHit[] = [];
 let backups: BackupInfo[] = [];
 let screenshots: ScreenshotInfo[] = [];
 let skinData: SkinInfo = { data_url: "", model: "classic", has_skin: false };
-let launcherVersion = "0.1.4";
+let launcherVersion = "0.1.5-beta.1";
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
   const node = document.querySelector<T>(sel);

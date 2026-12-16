@@ -1,6 +1,6 @@
 [package]
 name = "ply-launcher"
-version = "0.1.4"
+version = "0.1.5-beta.1"
 description = "Ply Launcher - Minecraft / NeoForge custom launcher"
 authors = ["Ply Launcher"]
 edition = "2021"
