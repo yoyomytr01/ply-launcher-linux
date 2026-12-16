@@ -101,36 +101,46 @@ async fn write_stream(
     let mut file = tokio::fs::File::create(&tmp)
         .await
         .map_err(|e| format!("Dosya oluşturulamadı ({}): {e}", tmp.display()))?;
-    let mut stream = response.bytes_stream();
     let mut current: u64 = 0;
-    let mut last_emit = Instant::now();
+    let stream_result: Result<(), String> = async {
+        let mut stream = response.bytes_stream();
+        let mut last_emit = Instant::now();
 
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("İndirme kesildi ({label}): {e}"))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Dosya yazılamadı ({}): {e}", tmp.display()))?;
-        current += chunk.len() as u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| format!("İndirme kesildi ({label}): {e}"))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Dosya yazılamadı ({}): {e}", tmp.display()))?;
+            current += chunk.len() as u64;
 
-        if let Some(app) = app {
-            if last_emit.elapsed() > Duration::from_millis(120) {
-                emit_progress(app, task, current, total, label);
-                last_emit = Instant::now();
+            if let Some(app) = app {
+                if last_emit.elapsed() > Duration::from_millis(120) {
+                    emit_progress(app, task, current, total, label);
+                    last_emit = Instant::now();
+                }
             }
         }
-    }
 
-    file.flush()
-        .await
-        .map_err(|e| format!("Dosya kapatılamadı ({}): {e}", tmp.display()))?;
+        file.flush()
+            .await
+            .map_err(|e| format!("Dosya kapatılamadı ({}): {e}", tmp.display()))?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = stream_result {
+        drop(file);
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(error);
+    }
     drop(file);
 
     if dest.exists() {
         let _ = tokio::fs::remove_file(dest).await;
     }
-    tokio::fs::rename(&tmp, dest)
-        .await
-        .map_err(|e| format!("Dosya taşınamadı ({}): {e}", dest.display()))?;
+    if let Err(error) = tokio::fs::rename(&tmp, dest).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("Dosya taşınamadı ({}): {error}", dest.display()));
+    }
 
     if let Some(app) = app {
         emit_progress(app, task, current, if total == 0 { current } else { total }, label);
@@ -154,6 +164,104 @@ pub async fn download(
 pub async fn download_quiet(client: &reqwest::Client, url: &str, dest: &Path) -> Result<(), String> {
     write_stream(client, url, dest, None, "", "").await?;
     Ok(())
+}
+
+pub enum ConditionalDownload {
+    NotModified,
+    Downloaded {
+        etag: Option<String>,
+        last_modified: Option<String>,
+    },
+}
+
+pub async fn download_quiet_conditional(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+) -> Result<ConditionalDownload, String> {
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Klasör oluşturulamadı ({}): {e}", parent.display()))?;
+    }
+
+    let mut request = client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if let Some(etag) = etag {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+    if let Some(last_modified) = last_modified {
+        request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("İndirme hatası: {e}"))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        return Ok(ConditionalDownload::NotModified);
+    }
+    if !status.is_success() {
+        return Err(format!("İndirme başarısız: HTTP {status}"));
+    }
+
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let last_modified = response
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download".to_string());
+    let tmp = dest.with_file_name(format!(".{file_name}.part"));
+    let mut file = tokio::fs::File::create(&tmp)
+        .await
+        .map_err(|e| format!("Dosya oluşturulamadı ({}): {e}", tmp.display()))?;
+
+    let stream_result: Result<(), String> = async {
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| format!("İndirme kesildi: {e}"))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Dosya yazılamadı ({}): {e}", tmp.display()))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Dosya kapatılamadı ({}): {e}", tmp.display()))?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = stream_result {
+        drop(file);
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(error);
+    }
+    drop(file);
+
+    if dest.exists() {
+        let _ = tokio::fs::remove_file(dest).await;
+    }
+    if let Err(error) = tokio::fs::rename(&tmp, dest).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("Dosya taşınamadı ({}): {error}", dest.display()));
+    }
+
+    Ok(ConditionalDownload::Downloaded {
+        etag,
+        last_modified,
+    })
 }
 
 pub fn sha1_hex(bytes: &[u8]) -> String {

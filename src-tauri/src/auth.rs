@@ -248,13 +248,22 @@ pub async fn device_code_login(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(device.expires_in.max(60));
 
     loop {
-        if cancelled.load(Ordering::SeqCst) {
-            return Err("Giriş iptal edildi.".to_string());
-        }
         if tokio::time::Instant::now() >= deadline {
             return Err("Microsoft giriş süresi doldu. Lütfen tekrar dene.".to_string());
         }
-        sleep(Duration::from_secs(interval)).await;
+        let wait_until = tokio::time::Instant::now() + Duration::from_secs(interval);
+        loop {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err("Giriş iptal edildi.".to_string());
+            }
+            if tokio::time::Instant::now() >= wait_until {
+                break;
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Giriş iptal edildi.".to_string());
+        }
 
         let response = client
             .post(TOKEN_URL)

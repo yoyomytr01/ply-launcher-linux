@@ -13,7 +13,6 @@ pub struct LauncherConfig {
     pub loader_version: String,
     pub modpack_url: String,
     pub news_url: String,
-    pub update_url: String,
     pub microsoft_client_id: String,
     pub server_status_url: String,
     pub ram_mb: u32,
@@ -31,7 +30,6 @@ impl Default for LauncherConfig {
             loader_version: "21.1.243".to_string(),
             modpack_url: "bundled:create-fly-high".to_string(),
             news_url: String::new(),
-            update_url: String::new(),
             microsoft_client_id: String::new(),
             server_status_url: "https://api.mcsrvstat.us/3/".to_string(),
             ram_mb: 6144,
@@ -53,14 +51,37 @@ pub fn load_config() -> Result<LauncherConfig, String> {
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("Ayarlar okunamadı ({}): {e}", path.display()))?;
     let raw = raw.trim_start_matches('\u{feff}');
-    Ok(serde_json::from_str(raw).unwrap_or_default())
+    match serde_json::from_str::<LauncherConfig>(raw) {
+        Ok(config) => Ok(config),
+        Err(error) => {
+            let backup = path.with_extension("json.bak");
+            let backed_up = std::fs::copy(&path, &backup).is_ok();
+            if backed_up {
+                Err(format!(
+                    "Ayarlar dosyası bozuk ({error}). Bozuk dosya yedeklendi: {}",
+                    backup.display()
+                ))
+            } else {
+                Err(format!("Ayarlar dosyası bozuk ({error}) ve yedeklenemedi."))
+            }
+        }
+    }
 }
 
 pub fn save_config_to_disk(config: &LauncherConfig) -> Result<(), String> {
     util::ensure_dir(&util::data_root())?;
+    let path = config_path();
+    let tmp = path.with_extension("json.tmp");
     let raw = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Ayarlar serileştirilemedi: {e}"))?;
-    std::fs::write(config_path(), raw).map_err(|e| format!("Ayarlar yazılamadı: {e}"))
+    std::fs::write(&tmp, raw).map_err(|e| format!("Ayarlar yazılamadı: {e}"))?;
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("Ayarlar güncellenemedi: {e}"))?;
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Ayarlar kaydedilemedi: {e}")
+    })
 }
 
 pub fn game_dir(config: &LauncherConfig) -> Result<PathBuf, String> {

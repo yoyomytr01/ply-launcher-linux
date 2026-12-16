@@ -7,7 +7,15 @@ use std::path::{Component, Path, PathBuf};
 use tauri::Manager;
 
 use crate::config::LauncherConfig;
-use crate::util;
+use crate::util::{self, ConditionalDownload};
+
+#[derive(Serialize, Deserialize, Default)]
+struct PackCacheMeta {
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    last_modified: Option<String>,
+}
 
 const BUNDLED_PREFIX: &str = "bundled:";
 const BUNDLED_FILE: &str = "resources/create-fly-high-4.0.0.mrpack";
@@ -272,12 +280,42 @@ async fn resolve_source(
 
     if is_mrpack {
         let path = if source.starts_with("http://") || source.starts_with("https://") {
-            let cache = util::data_root().join("modpack").join("pack.mrpack");
-            if !cache.is_file() {
-                if let Some(parent) = cache.parent() {
-                    util::ensure_dir(parent)?;
+            let cache_dir = util::data_root().join("modpack");
+            util::ensure_dir(&cache_dir)?;
+            let cache = cache_dir.join("pack.mrpack");
+            let meta_path = cache_dir.join("pack.mrpack.meta");
+            let cached_meta: Option<PackCacheMeta> = std::fs::read_to_string(&meta_path)
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok());
+            let (etag, last_modified) = if cache.is_file() {
+                cached_meta
+                    .map(|meta| (meta.etag, meta.last_modified))
+                    .unwrap_or((None, None))
+            } else {
+                (None, None)
+            };
+            match util::download_quiet_conditional(
+                client,
+                source,
+                &cache,
+                etag.as_deref(),
+                last_modified.as_deref(),
+            )
+            .await?
+            {
+                ConditionalDownload::NotModified => {}
+                ConditionalDownload::Downloaded {
+                    etag,
+                    last_modified,
+                } => {
+                    let meta = PackCacheMeta {
+                        etag,
+                        last_modified,
+                    };
+                    if let Ok(raw) = serde_json::to_string(&meta) {
+                        let _ = std::fs::write(&meta_path, raw);
+                    }
                 }
-                util::download_quiet(client, source, &cache).await?;
             }
             cache
         } else {
@@ -638,8 +676,13 @@ async fn sync_mrpack(
         state_files.extend(overrides);
     } else {
         for old in &previous.files {
-            if !is_pack_content(old) {
-                state_files.insert(old.clone());
+            let old_path = if old.contains('/') || old.contains('\\') {
+                old.clone()
+            } else {
+                format!("mods/{old}")
+            };
+            if !is_pack_content(&old_path) {
+                state_files.insert(old_path);
             }
         }
     }
@@ -647,16 +690,21 @@ async fn sync_mrpack(
     let mut removed = 0usize;
     if pack_changed {
         for old in &previous.files {
-            if state_files.contains(old) || !is_pack_content(old) {
+            let old_path = if old.contains('/') || old.contains('\\') {
+                old.clone()
+            } else {
+                format!("mods/{old}")
+            };
+            if state_files.contains(old) || state_files.contains(&old_path) || !is_pack_content(&old_path) {
                 continue;
             }
-            let Ok(clean) = safe_relative(old) else {
+            let Ok(clean) = safe_relative(&old_path) else {
                 continue;
             };
             let path = game_dir.join(clean);
             if path.is_file() && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
-                notify_log(app, format!("[modpack] Kaldırıldı: {old}"));
+                notify_log(app, format!("[modpack] Kaldırıldı: {old_path}"));
             }
         }
     }
@@ -792,13 +840,20 @@ async fn sync_legacy(
     let mut removed = 0usize;
     if manifest.delete_obsolete {
         for old in &previous.files {
-            if expected.iter().any(|name| name == old) {
+            let old_name = if let Some(rest) = old.strip_prefix("mods/") {
+                rest.to_string()
+            } else if old.contains('/') || old.contains('\\') {
+                continue;
+            } else {
+                old.clone()
+            };
+            if expected.iter().any(|name| name == &old_name) {
                 continue;
             }
-            let path = mods_dir.join(old);
+            let path = mods_dir.join(&old_name);
             if path.exists() && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
-                notify_log(app, format!("[modpack] Kaldırıldı: {old}"));
+                notify_log(app, format!("[modpack] Kaldırıldı: {old_name}"));
             }
         }
     }

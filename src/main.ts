@@ -14,7 +14,6 @@ interface LauncherConfig {
   loader_version: string;
   modpack_url: string;
   news_url: string;
-  update_url: string;
   microsoft_client_id: string;
   server_status_url: string;
   ram_mb: number;
@@ -113,7 +112,6 @@ const DEMO_CONFIG: LauncherConfig = {
   loader_version: "21.1.243",
   modpack_url: "bundled:create-fly-high",
   news_url: "",
-  update_url: "",
   microsoft_client_id: "",
   server_status_url: "https://api.mcsrvstat.us/3/",
   ram_mb: 6144,
@@ -126,6 +124,7 @@ let account: Account | null = null;
 let serverStatus: ServerStatus | null = null;
 let newsFeed: NewsFeed | null = null;
 let modpackInfo: ModpackInfo | null = null;
+let modpackStatuses: string[] = [];
 let updateInfo: UpdateInfo | null = null;
 let gameRunning = false;
 let launching = false;
@@ -188,6 +187,10 @@ function avatarUrl(uuid: string, size = 64): string {
 }
 
 function setAvatar(img: HTMLImageElement, uuid?: string): void {
+  img.onerror = () => {
+    img.onerror = null;
+    img.src = "/logo.svg";
+  };
   if (uuid) {
     img.src = avatarUrl(uuid, 64);
     img.classList.remove("hidden");
@@ -277,7 +280,6 @@ function renderSettings(): void {
     "game_dir",
     "modpack_url",
     "news_url",
-    "update_url",
     "microsoft_client_id",
   ];
 
@@ -467,7 +469,7 @@ function renderModpack(): void {
   summary.innerHTML = `
     <div class="modpack-title">
       <strong>${escapeHtml(modpackInfo.name || "Mod Paketi")}</strong>
-      <span>${modpackInfo.mods.length} mod · manifest v${escapeHtml(modpackInfo.version || "?")}</span>
+      <span>${modpackInfo.mods.length} dosya · manifest v${escapeHtml(modpackInfo.version || "?")}</span>
     </div>
     <div class="pill-row">
       <span class="pill">${escapeHtml(loaderLabel(config.loader))} ${escapeHtml(String(modpackInfo.neoforge ?? config.loader_version))}</span>
@@ -486,14 +488,16 @@ function renderModpack(): void {
   const table = document.createElement("table");
   table.className = "mod-table";
   const thead = document.createElement("thead");
-  thead.innerHTML = "<tr><th style='width:44px'>#</th><th>Mod dosyası</th><th style='width:110px'>Durum</th></tr>";
+  thead.innerHTML = "<tr><th style='width:44px'>#</th><th>Dosya</th><th style='width:110px'>Durum</th></tr>";
   const tbody = document.createElement("tbody");
   modpackInfo.mods.forEach((mod, index) => {
     const tr = document.createElement("tr");
+    const status = modpackStatuses[index] ?? "Eşitlenecek";
+    const statusClass = status === "güncel" ? "ok" : status === "indirildi" ? "done" : "";
     tr.innerHTML = `
       <td class="muted">${index + 1}</td>
       <td class="mod-name">${escapeHtml(mod.name)}</td>
-      <td><span class="mod-status">Eşitlenecek</span></td>`;
+      <td><span class="mod-status ${statusClass}">${escapeHtml(status)}</span></td>`;
     tbody.appendChild(tr);
   });
   table.append(thead, tbody);
@@ -526,6 +530,7 @@ async function syncModpack(): Promise<void> {
   btn.textContent = "Eşitleniyor...";
   try {
     const result = await api<SyncResult>("sync_modpack");
+    modpackStatuses = result.mods.map((item) => item.status);
     toast(
       `Mod paketi eşitlendi: ${result.downloaded} indirildi, ${result.skipped} güncel, ${result.removed} kaldırıldı.`,
       "info",
@@ -706,19 +711,22 @@ async function launchGame(): Promise<void> {
   $("#play-label").textContent = "BAŞLATILIYOR";
   showProgress("stage", 0, 0, "Oyun hazırlanıyor...");
   appendLog(`[launcher] ${account.username} için oyun hazırlanıyor...`);
+  let started = false;
   try {
     await api("launch_game");
+    started = true;
     $("#play-label").textContent = "AÇILIYOR";
     appendLog("[launcher] Oyun süreci başlatıldı.");
   } catch (error) {
     toast((error as Error).message, "error", 9000);
     appendLog(`[launcher] HATA: ${(error as Error).message}`);
     hideProgress();
-    setGameRunning(false);
   } finally {
     launching = false;
-    if (!gameRunning) {
+    if (!started) {
       setGameRunning(false);
+    } else if (gameRunning) {
+      setGameRunning(true);
     }
   }
 }
@@ -819,7 +827,6 @@ async function saveSettings(): Promise<void> {
     loader_version: value("cfg-loader_version").trim(),
     modpack_url: value("cfg-modpack_url").trim(),
     news_url: value("cfg-news_url").trim(),
-    update_url: value("cfg-update_url").trim(),
     microsoft_client_id: value("cfg-microsoft_client_id").trim(),
     ram_mb: Number($<HTMLInputElement>("#cfg-ram_mb").value) || 6144,
     java_path: value("cfg-java_path").trim(),
@@ -947,7 +954,12 @@ function wireUi(): void {
   document.querySelectorAll<HTMLElement>("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.close;
-      if (id) $(`#${id}`).classList.add("hidden");
+      if (!id) return;
+      if (id === "ms-modal") {
+        void cancelMicrosoftLogin();
+      } else {
+        $(`#${id}`).classList.add("hidden");
+      }
     });
   });
 
@@ -1012,7 +1024,7 @@ async function boot(): Promise<void> {
       const version = await api<string>("get_launcher_version");
       versionEl.textContent = `v${version}`;
     } catch {
-      versionEl.textContent = "v0.1.1";
+      versionEl.textContent = "v0.1.3";
     }
   }
 

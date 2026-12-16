@@ -115,8 +115,10 @@ pub async fn check(client: &reqwest::Client) -> Result<UpdateInfo, String> {
 }
 
 #[cfg(target_os = "windows")]
-fn update_temp_path() -> PathBuf {
-    std::env::temp_dir().join(format!("ply-launcher-update-{}.exe", uuid::Uuid::new_v4()))
+fn update_temp_path() -> Result<PathBuf, String> {
+    let dir = util::data_root().join("updates");
+    util::ensure_dir(&dir)?;
+    Ok(dir.join("PlyLauncher-Setup.exe"))
 }
 
 #[cfg(target_os = "windows")]
@@ -130,7 +132,10 @@ pub async fn install(
         return Err("Geçersiz güncelleme adresi.".to_string());
     }
 
-    let destination = update_temp_path();
+    let destination = update_temp_path()?;
+    if destination.exists() {
+        let _ = std::fs::remove_file(&destination);
+    }
     util::emit_progress(
         app,
         "update",
@@ -148,23 +153,26 @@ pub async fn install(
     )
     .await?;
 
+    // İndirilen dosyanın gerçekten bir Windows çalıştırılabilir dosyası olduğundan emin ol.
+    let mut header = [0u8; 2];
+    {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&destination)
+            .map_err(|e| format!("Güncelleme dosyası açılamadı: {e}"))?;
+        file.read_exact(&mut header)
+            .map_err(|_| "Güncelleme dosyası geçersiz.".to_string())?;
+    }
+    if &header != b"MZ" {
+        let _ = std::fs::remove_file(&destination);
+        return Err("Güncelleme dosyası geçerli bir kurulum dosyası değil.".to_string());
+    }
+
     util::emit_progress(app, "update", 1, 1, "Güncelleme başlatılıyor...");
 
-    // Kurulumun çalışan uygulama dosyasını kilitlememesi için kısa bir gecikmeyle
-    // ayrı bir toplu iş dosyasından çalıştır.
-    let script = std::env::temp_dir().join(format!(
-        "ply-launcher-update-{}.bat",
-        uuid::Uuid::new_v4()
-    ));
-    let script_body = format!(
-        "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nstart \"\" \"{}\" /S\r\ndel \"%~f0\"\r\n",
-        destination.display()
-    );
-    std::fs::write(&script, script_body)
-        .map_err(|e| format!("Güncelleme betiği yazılamadı: {e}"))?;
-
-    std::process::Command::new("cmd")
-        .args(["/C", &script.to_string_lossy()])
+    // Ekstra betik kullanmadan sessiz kurulumu doğrudan başlat.
+    // Bu, antivirüs yazılımlarının betik tabanlı başlatmalara verdiği yanlış alarmları azaltır.
+    std::process::Command::new(&destination)
+        .arg("/S")
         .spawn()
         .map_err(|e| format!("Güncelleme başlatılamadı: {e}"))?;
 
@@ -239,7 +247,7 @@ pub async fn install(
         "ply-launcher-update-{}.sh",
         uuid::Uuid::new_v4()
     ));
-    let script_body = "#!/bin/sh\nsleep 2\ninstall -m 755 \"$1\" \"$2\" || exit 1\nnohup \"$2\" >/dev/null 2>&1 &\nrm -f \"$1\" \"$0\"\n";
+    let script_body = "#!/bin/sh\nsleep 2\nmv -f \"$1\" \"$2\" || exit 1\nchmod 755 \"$2\"\nnohup \"$2\" >/dev/null 2>&1 &\nrm -f \"$0\"\n";
     std::fs::write(&script, script_body)
         .map_err(|e| format!("Güncelleme betiği yazılamadı: {e}"))?;
     let mut script_permissions = std::fs::metadata(&script)

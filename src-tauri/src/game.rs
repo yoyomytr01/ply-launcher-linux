@@ -940,19 +940,33 @@ async fn ensure_assets(
     util::ensure_dir(&indexes_dir)?;
     let index_path = indexes_dir.join(format!("{}.json", index.id));
 
-    if !index_path.exists() {
-        util::download(
-            client,
-            &index.url,
-            &index_path,
-            app,
-            "assets",
-            "Varlık indeksi",
-        )
-        .await?;
-    }
+    let cached_index = std::fs::read_to_string(&index_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(|value| value.get("objects").and_then(|item| item.as_object()).is_some());
 
-    let data: Value = read_json(&index_path)?;
+    let data = match cached_index {
+        Some(value) => value,
+        None => {
+            if index_path.exists() {
+                let _ = std::fs::remove_file(&index_path);
+            }
+            util::download(
+                client,
+                &index.url,
+                &index_path,
+                app,
+                "assets",
+                "Varlık indeksi",
+            )
+            .await?;
+            let value: Value = read_json(&index_path)?;
+            if value.get("objects").and_then(|item| item.as_object()).is_none() {
+                return Err("Varlık indeksi geçersiz.".to_string());
+            }
+            value
+        }
+    };
     let Some(objects) = data.get("objects").and_then(|value| value.as_object()) else {
         return Err("Varlık indeksi geçersiz.".to_string());
     };
@@ -973,14 +987,22 @@ async fn ensure_assets(
             .join(hash);
         let needs_download = if !dest.exists() {
             true
-        } else if size > 0 {
-            std::fs::metadata(&dest)
+        } else if size > 0
+            && std::fs::metadata(&dest)
                 .map(|meta| meta.len() != size)
                 .unwrap_or(true)
+        {
+            true
         } else {
-            false
+            util::sha1_file(&dest)
+                .await
+                .map(|actual| !actual.eq_ignore_ascii_case(hash))
+                .unwrap_or(true)
         };
         if needs_download {
+            if dest.exists() {
+                let _ = std::fs::remove_file(&dest);
+            }
             missing.push((hash.to_string(), size));
         }
     }

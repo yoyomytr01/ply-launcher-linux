@@ -89,7 +89,7 @@ fn local_news(config: &LauncherConfig) -> Vec<NewsItem> {
         },
         NewsItem {
             title: "Mod paketi".to_string(),
-            body: "Ayarlar bölümünden mod paketi adresini ekleyerek sunucudaki modları otomatik indirebilirsin."
+            body: "Mod Paketi sekmesindeki Eşitle butonuyla sunucudaki modları otomatik indirebilirsin."
                 .to_string(),
             date: "2026-12-11".to_string(),
             tag: "Rehber".to_string(),
@@ -191,11 +191,16 @@ pub async fn fetch_server_status(
     };
     let url = format!("{}/{}", base.trim_end_matches('/'), address);
 
-    let value: Value = client
+    let response = client
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("Sunucu durumu alınamadı: {e}"))?
+        .map_err(|e| format!("Sunucu durumu alınamadı: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("Sunucu durumu alınamadı: HTTP {status}"));
+    }
+    let value: Value = response
         .json()
         .await
         .map_err(|e| format!("Sunucu durumu çözümlenemedi: {e}"))?;
